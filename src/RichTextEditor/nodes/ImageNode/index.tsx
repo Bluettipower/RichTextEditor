@@ -33,13 +33,105 @@ function isGoogleDocCheckboxImg(img: HTMLImageElement): boolean {
   );
 }
 
+function isPercentSize(value: string | number | undefined): boolean {
+  return typeof value === "string" && value.trim().endsWith("%");
+}
+
+function parseImageDimension(
+  value: string | null,
+  fallbackPx: number
+): string | number {
+  if (!value || value.trim() === "") {
+    return fallbackPx;
+  }
+  const trimmed = value.trim();
+  if (trimmed.endsWith("%")) {
+    return trimmed;
+  }
+  if (trimmed === "auto") {
+    return "auto";
+  }
+  const asNumber = Number(trimmed.replace(/px$/i, ""));
+  if (!Number.isNaN(asNumber) && asNumber > 0) {
+    return asNumber;
+  }
+  return trimmed;
+}
+
+function parseMaxWidthPx(value: string | null): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === "none" || trimmed.endsWith("%")) {
+    return undefined;
+  }
+  const asNumber = Number(trimmed.replace(/px$/i, ""));
+  if (!Number.isNaN(asNumber) && asNumber > 0) {
+    return asNumber;
+  }
+  return undefined;
+}
+
+/** 从 DOM 读取宽高：优先 style（与导出一致），兼容历史 width="100%" 属性 */
+function readImageDimensionsFromDom(img: HTMLImageElement): {
+  width: string | number;
+  height: string | number;
+  maxWidth?: number;
+} {
+  const maxWidthFromStyle = parseMaxWidthPx(img.style.maxWidth);
+  const widthFromStyle = img.style.width.trim();
+  const heightFromStyle = img.style.height.trim();
+  if (widthFromStyle) {
+    const width = parseImageDimension(widthFromStyle, img.width);
+    return {
+      width,
+      height: heightFromStyle
+        ? parseImageDimension(heightFromStyle, img.height)
+        : "auto",
+      maxWidth: isPercentSize(width) ? undefined : maxWidthFromStyle,
+    };
+  }
+
+  const widthAttr = img.getAttribute("width");
+  const heightAttr = img.getAttribute("height");
+  if (widthAttr) {
+    const width = parseImageDimension(widthAttr, img.width);
+    return {
+      width,
+      height: heightAttr
+        ? parseImageDimension(heightAttr, img.height)
+        : "auto",
+      maxWidth: isPercentSize(width) ? undefined : maxWidthFromStyle,
+    };
+  }
+
+  return {
+    width: img.width || "100%",
+    height: img.height || "auto",
+    maxWidth: maxWidthFromStyle,
+  };
+}
+
+function toCssSize(value: string | number): string {
+  if (typeof value === "number") {
+    return value > 0 ? `${value}px` : "";
+  }
+  if (value === "inherit" || value === "") {
+    return "";
+  }
+  return String(value);
+}
+
 function $convertImageElement(domNode: Node): null | DOMConversionOutput {
   const img = domNode as HTMLImageElement;
   if (img.src.startsWith("file:///") || isGoogleDocCheckboxImg(img)) {
     return null;
   }
-  const { alt: altText, src, width, height } = img;
-  const node = $createImageNode({ altText, height, src, width });
+  const altText = img.alt;
+  const src = img.src;
+  const { width, height, maxWidth } = readImageDimensionsFromDom(img);
+  const node = $createImageNode({ altText, height, src, width, maxWidth });
   return { node };
 }
 
@@ -92,8 +184,19 @@ export class ImageNode extends DecoratorNode<JSX.Element> {
     const element = document.createElement("img");
     element.setAttribute("src", this.__src);
     element.setAttribute("alt", this.__altText);
-    element.setAttribute("width", this.__width.toString());
-    element.setAttribute("height", this.__height.toString());
+
+    const widthCss = toCssSize(this.__width);
+    const heightCss = toCssSize(this.__height);
+    if (widthCss) {
+      element.style.width = widthCss;
+    }
+    if (heightCss) {
+      element.style.height = heightCss;
+    }
+    if (this.__maxWidth != null && !isPercentSize(this.__width)) {
+      element.style.maxWidth = `${this.__maxWidth}px`;
+    }
+
     return { element };
   }
 
@@ -194,13 +297,20 @@ export class ImageNode extends DecoratorNode<JSX.Element> {
 export function $createImageNode({
   altText,
   height,
-  maxWidth = 1280,
+  maxWidth,
   src,
   width,
   key,
 }: ImagePayload): ImageNode {
+  const resolvedWidth = width || "100%";
+  const resolvedMaxWidth =
+    maxWidth !== undefined
+      ? maxWidth
+      : isPercentSize(resolvedWidth)
+      ? undefined
+      : 1280;
   return $applyNodeReplacement(
-    new ImageNode(src, altText, maxWidth, width, height, key)
+    new ImageNode(src, altText, resolvedMaxWidth, resolvedWidth, height, key)
   );
 }
 
